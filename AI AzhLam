@@ -1,0 +1,95 @@
+# 1. Tạo project
+mkdir discord-bot && cd discord-bot
+
+# 2. Khởi tạo npm
+npm init -y
+
+# 3. Cài thư viện
+npm i discord.js @google/generative-ai dotenv
+
+# 4. Tạo file .env (THAY 3 GIÁ TRỊ CỦA BẠN)
+cat > .env << 'EOF'
+DISCORD_TOKEN=PASTE_YOUR_DISCORD_TOKEN_HERE
+CLIENT_ID=PASTE_YOUR_CLIENT_ID_HERE
+GEMINI_API_KEY=PASTE_YOUR_GEMINI_API_KEY_HERE
+EOF
+
+# 5. Tạo file index.js (copy toàn bộ code dưới vào)
+cat > index.js << 'ENDOFFILE'
+import { Client, GatewayIntentBits, Events, REST, Routes, SlashCommandBuilder } from 'discord.js';
+import { GoogleGenerativeAI } from '@google/generative-ai';
+import 'dotenv/config';
+
+const client = new Client({ 
+  intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent, GatewayIntentBits.DirectMessages] 
+});
+
+const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+const model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
+
+const conversations = new Map();
+
+const commands = [new SlashCommandBuilder().setName('chat').setDescription('Chat với AI').addStringOption(o => o.setName('text').setDescription('Nội dung').setRequired(true)).toJSON()];
+
+client.once(Events.ClientReady, async () => {
+  console.log(`✅ Bot online: ${client.user.tag}`);
+  const rest = new REST({ version: '10' }).setToken(process.env.DISCORD_TOKEN);
+  await rest.put(Routes.applicationCommands(process.env.CLIENT_ID), { body: commands });
+  console.log('✅ Slash command registered');
+});
+
+client.on(Events.InteractionCreate, async i => {
+  if (!i.isChatInputCommand()) return;
+  if (i.commandName === 'chat') {
+    await i.deferReply();
+    const text = i.options.getString('text');
+    const key = `${i.user.id}-${i.channelId}`;
+    const history = conversations.get(key) || [];
+    history.push({ role: 'user', parts: [{ text }] });
+    if (history.length > 20) history.shift();
+    
+    const chat = model.startChat({ history: history.slice(0, -1) });
+    const result = await chat.sendMessage(text);
+    const reply = result.response.text();
+    history.push({ role: 'model', parts: [{ text: reply }] });
+    conversations.set(key, history);
+    
+    await i.editReply(reply.slice(0, 1900));
+  }
+});
+
+client.on(Events.MessageCreate, async msg => {
+  if (msg.author.bot) return;
+  const mentioned = msg.mentions.has(client.user.id);
+  const isDM = msg.channel.isDMBased();
+  if (!mentioned && !isDM) return;
+  
+  const text = msg.content.replace(/<@!?\d+>\s*/, '').trim() || 'Xin chào!';
+  const key = `${msg.author.id}-${msg.channelId}`;
+  const history = conversations.get(key) || [];
+  history.push({ role: 'user', parts: [{ text }] });
+  if (history.length > 20) history.shift();
+  
+  const chat = model.startChat({ history: history.slice(0, -1) });
+  const result = await chat.sendMessage(text);
+  const reply = result.response.text();
+  history.push({ role: 'model', parts: [{ text: reply }] });
+  conversations.set(key, history);
+  
+  await msg.reply(reply.slice(0, 1900));
+});
+
+client.login(process.env.DISCORD_TOKEN);
+ENDOFFILE
+
+# 6. Test local trước (Ctrl+C để dừng)
+node index.js
+# Nếu thấy "✅ Bot online" → OK, bấm Ctrl+C
+
+# 7. Push lên GitHub (thay USERNAME/REPO)
+git init
+git add .
+git commit -m "bot ready"
+git branch -M main
+git remote add origin https://github.com/USERNAME/discord-bot.git
+git push -u origin main
